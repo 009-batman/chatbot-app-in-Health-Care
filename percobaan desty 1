@@ -1,0 +1,406 @@
+# =============================================================================
+# KLASIFIKASI KELUHAN PASIEN KE POLI (Bahasa Indonesia)
+# Poli: Gigi, THT, Kulit, Mata, Penyakit Dalam, Anak, Saraf
+#
+# Cara pakai di Google Colab:
+#   1. Buka colab.research.google.com -> New notebook
+#   2. Copy-paste tiap bagian "# %%" ke sel terpisah (atau seluruh file ke 1 sel)
+#   3. Klik Runtime -> Run all
+#
+# CATATAN: proyek ini hanya untuk BELAJAR, bukan alat diagnosis medis.
+# =============================================================================
+
+# %% [1] Import
+import os
+import random
+import re
+import string
+
+import joblib
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (ConfusionMatrixDisplay, accuracy_score,
+                             classification_report, f1_score)
+from sklearn.model_selection import cross_val_score, train_test_split
+from sklearn.naive_bayes import MultinomialNB
+from sklearn.pipeline import make_pipeline
+from sklearn.svm import LinearSVC
+
+SEED = 42
+random.seed(SEED)
+np.random.seed(SEED)
+os.makedirs("data", exist_ok=True)
+os.makedirs("models", exist_ok=True)
+
+# %% [2] PEMBUATAN DATA
+# Kumpulan keluhan "inti" per poli. Tambahkan sebanyak mungkin keluhan
+# milik kelompok kalian sendiri di sini, makin banyak makin bagus.
+KELUHAN_INTI = {
+    "Gigi": [
+        "gigi berlubang dan sakit saat makan manis",
+        "gusi bengkak dan berdarah saat menyikat gigi",
+        "gigi bungsu tumbuh dan terasa nyeri",
+        "gigi goyang dan terasa longgar",
+        "sakit gigi berdenyut sampai ke kepala",
+        "tambalan gigi lepas",
+        "karang gigi menumpuk dan napas bau",
+        "gigi ngilu saat minum air dingin",
+        "pipi bengkak karena gigi bernanah",
+        "ingin memasang behel untuk merapikan gigi",
+        "gigi depan patah karena terbentur",
+        "sariawan di gusi tidak sembuh sembuh",
+        "ingin cabut gigi yang rusak",
+        "gigi geraham berlubang besar",
+    ],
+    "THT": [
+        "telinga berdenging terus menerus",
+        "hidung tersumbat dan pilek berkepanjangan",
+        "sakit tenggorokan saat menelan",
+        "suara serak berminggu minggu",
+        "telinga keluar cairan dan terasa nyeri",
+        "mimisan berulang tanpa sebab",
+        "amandel bengkak dan sulit menelan",
+        "pendengaran berkurang sebelah",
+        "bersin bersin setiap pagi dan hidung meler",
+        "nyeri di pipi dan sekitar hidung seperti sinusitis",
+        "telinga terasa penuh dan tertutup",
+        "ada benda kecil masuk ke telinga",
+        "sulit mencium bau makanan",
+        "tenggorokan terasa mengganjal dan gatal",
+    ],
+    "Kulit": [
+        "ruam merah gatal di lengan dan punggung",
+        "bercak putih di kulit yang meluas",
+        "jerawat meradang dan meninggalkan bekas",
+        "kulit kering bersisik dan gatal",
+        "gatal gatal dan biduran setelah makan udang",
+        "kutu air di sela sela jari kaki",
+        "panu di punggung dan leher",
+        "tahi lalat membesar dan berubah warna",
+        "rambut rontok dan kulit kepala berketombe parah",
+        "bentol bentol berisi air yang pecah",
+        "koreng di kaki tidak sembuh sembuh",
+        "eksim kambuh dan kulit menebal",
+        "kulit memerah terbakar setelah terkena sinar matahari",
+        "kutil tumbuh di telapak tangan",
+    ],
+    "Mata": [
+        "mata merah dan berair",
+        "pandangan kabur saat membaca",
+        "mata perih dan belekan",
+        "bintitan di kelopak mata atas",
+        "melihat bayangan hitam melayang",
+        "mata silau saat terkena cahaya",
+        "mata kering dan lelah setelah menatap layar",
+        "tidak bisa melihat tulisan dari jauh",
+        "kelilipan dan mata terasa mengganjal",
+        "penglihatan ganda dan buram",
+        "ada selaput putih di bola mata",
+        "kelopak mata bengkak dan gatal",
+        "mata sering berair dan penglihatan menurun",
+        "ingin periksa mata untuk kacamata baru",
+    ],
+    "Penyakit Dalam": [
+        "nyeri ulu hati dan mual setelah makan",
+        "gula darah tinggi dan sering haus",
+        "tekanan darah tinggi dan tengkuk berat",
+        "badan lemas dan berat badan turun drastis",
+        "diare berhari hari dan perut melilit",
+        "kolesterol tinggi dan asam urat kambuh",
+        "perut kembung dan sering sendawa",
+        "demam tinggi tiga hari dan nyeri otot",
+        "kedua kaki bengkak dan cepat lelah",
+        "susah buang air besar berhari hari",
+        "mata dan kulit menguning serta perut sebah",
+        "sering buang air kecil dan nyeri pinggang",
+        "nyeri lambung dan sering muntah",
+        "sesak napas dan batuk tidak kunjung sembuh",
+    ],
+    "Anak": [
+        "anak saya demam tinggi dan rewel",
+        "bayi tidak mau menyusu dan lemas",
+        "anak batuk pilek sudah seminggu",
+        "anak diare dan muntah terus",
+        "bayi ruam popok dan menangis terus",
+        "anak sulit makan dan berat badan tidak naik",
+        "jadwal imunisasi untuk bayi usia enam bulan",
+        "balita demam disertai kejang",
+        "anak umur dua tahun belum bisa bicara",
+        "anak cacingan dan perut buncit",
+        "bayi baru lahir kulitnya kuning",
+        "anak sering mengompol di malam hari",
+        "anak napas berbunyi ngik dan sesak",
+        "putra saya sering sakit sakitan dan kurang nafsu makan",
+    ],
+    "Saraf": [
+        "sakit kepala berputar dan sulit berdiri",
+        "kesemutan di tangan dan kaki",
+        "migrain sebelah kepala disertai mual",
+        "wajah mencong sebelah dan sulit tersenyum",
+        "kejang tanpa demam",
+        "sering lupa dan sulit konsentrasi",
+        "tangan gemetar saat memegang sesuatu",
+        "saraf kejepit nyeri menjalar dari punggung ke kaki",
+        "sulit tidur dan sakit kepala berkepanjangan",
+        "pingsan mendadak tanpa sebab",
+        "mati rasa di separuh badan",
+        "bicara pelo mendadak",
+        "leher kaku dan nyeri menjalar ke lengan",
+        "pusing hebat disertai pandangan berputar",
+    ],
+}
+
+PEMBUKA = [
+    "", "", "saya", "dok saya", "sudah tiga hari", "sejak kemarin",
+    "sejak seminggu lalu", "akhir akhir ini", "mau periksa karena",
+    "dok tolong saya mengalami", "sejak dua minggu terakhir", "sudah lama",
+]
+PENUTUP = [
+    "", "", "", "tolong dok", "bagaimana ya", "apakah perlu ke dokter",
+    "sering kambuh", "terutama malam hari", "makin parah", "mohon saran",
+]
+
+
+def buat_dataset(per_poli=150):
+    """Gabungkan keluhan inti + pembuka + penutup secara acak."""
+    baris = []
+    for poli, daftar in KELUHAN_INTI.items():
+        dibuat = set()
+        percobaan = 0
+        while len(dibuat) < per_poli and percobaan < per_poli * 20:
+            percobaan += 1
+            inti = random.choice(daftar)
+            kalimat = " ".join(
+                x for x in [random.choice(PEMBUKA), inti, random.choice(PENUTUP)] if x
+            )
+            dibuat.add(kalimat)
+        baris += [(k, poli) for k in dibuat]
+    df = pd.DataFrame(baris, columns=["keluhan", "poli"])
+    return df.sample(frac=1, random_state=SEED).reset_index(drop=True)
+
+
+# Tambahkan "kotoran" seperti data asli: huruf besar, tanda baca, singkatan, typo
+KOTORAN = {
+    "sangat": "bgt", "banget": "bgt", "tidak": "gak", "sakit": "skit",
+    "dan": "&", "yang": "yg", "dengan": "dgn", "sudah": "udh",
+    "tolong": "tlg", "belum": "blm", "terus": "trs",
+}
+
+
+def tambah_kotoran(teks):
+    r = random.random()
+    kata = teks.split()
+    if r < 0.25:  # singkatan/gaul
+        kata = [KOTORAN.get(k, k) for k in kata]
+    elif r < 0.40 and len(kata) > 3:  # typo: huruf tertukar
+        i = random.randrange(len(kata))
+        w = kata[i]
+        if len(w) > 3:
+            j = random.randrange(len(w) - 1)
+            kata[i] = w[:j] + w[j + 1] + w[j] + w[j + 2:]
+    teks = " ".join(kata)
+    if random.random() < 0.20:
+        teks = teks.upper()
+    if random.random() < 0.30:
+        teks += random.choice(["!!", "...", "?", ".", " !!!"])
+    return teks
+
+
+df_mentah = buat_dataset(per_poli=150)
+df_mentah["keluhan"] = df_mentah["keluhan"].apply(tambah_kotoran)
+
+# Sengaja tambahkan duplikat dan baris kosong, supaya tahap pembersihan bermakna
+df_mentah = pd.concat(
+    [df_mentah, df_mentah.sample(40, random_state=SEED),
+     pd.DataFrame({"keluhan": ["", "   "], "poli": ["Gigi", "THT"]})],
+    ignore_index=True,
+)
+df_mentah.to_csv("data/keluhan_mentah.csv", index=False)
+print("Data mentah:", df_mentah.shape)
+print(df_mentah.sample(8, random_state=1).to_string(index=False))
+
+# %% [3] PEMBERSIHAN DATA
+KAMUS_GAUL = {
+    "bgt": "banget", "gak": "tidak", "ga": "tidak", "nggak": "tidak",
+    "skit": "sakit", "yg": "yang", "dgn": "dengan", "udh": "sudah",
+    "sdh": "sudah", "tlg": "tolong", "blm": "belum", "trs": "terus",
+    "dr": "dari", "utk": "untuk", "krn": "karena", "&": "dan",
+    "dok": "dokter",
+}
+STOPWORDS = {
+    "saya", "dokter", "tolong", "mohon", "saran", "ya", "bagaimana",
+    "apakah", "perlu", "ke", "mau", "periksa", "karena", "yang", "dan",
+    "di", "dengan", "untuk", "sudah", "sejak", "lalu", "terakhir", "akhir",
+    "lama", "mengalami", "kemarin",
+}
+
+
+def bersihkan_teks(teks):
+    teks = str(teks).lower()                                   # huruf kecil
+    teks = teks.replace("&", " dan ")
+    teks = re.sub(r"\d+", " ", teks)                           # buang angka
+    teks = teks.translate(str.maketrans("", "", string.punctuation))  # tanda baca
+    kata = [KAMUS_GAUL.get(k, k) for k in teks.split()]        # normalisasi gaul
+    kata = [k for k in kata if k not in STOPWORDS]             # buang kata umum
+    return " ".join(kata)
+
+
+df = df_mentah.copy()
+df["bersih"] = df["keluhan"].apply(bersihkan_teks)
+df = df[df["bersih"].str.strip() != ""]                        # buang yang kosong
+df = df.drop_duplicates(subset=["bersih", "poli"])            # buang duplikat
+df = df.reset_index(drop=True)
+df[["keluhan", "bersih", "poli"]].to_csv("data/keluhan_bersih.csv", index=False)
+
+print(f"\nSebelum: {len(df_mentah)} baris | Sesudah dibersihkan: {len(df)} baris")
+print("\nContoh sebelum -> sesudah:")
+for i in range(5):
+    print(f"  {df['keluhan'][i]!r}\n   -> {df['bersih'][i]!r}")
+print("\nJumlah data per poli:")
+print(df["poli"].value_counts())
+
+# %% [4] BAGI DATA LATIH & UJI
+X_latih, X_uji, y_latih, y_uji = train_test_split(
+    df["bersih"], df["poli"], test_size=0.2, stratify=df["poli"],
+    random_state=SEED,
+)
+print(f"\nData latih: {len(X_latih)} | Data uji: {len(X_uji)}")
+
+# %% [5] LATIH & BANDINGKAN BEBERAPA MODEL
+def buat_tfidf():
+    return TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, min_df=1)
+
+
+kandidat = {
+    "Logistic Regression": make_pipeline(buat_tfidf(), LogisticRegression(max_iter=2000)),
+    "Linear SVM": make_pipeline(buat_tfidf(), LinearSVC()),
+    "Naive Bayes": make_pipeline(buat_tfidf(), MultinomialNB()),
+}
+
+hasil = []
+for nama, model in kandidat.items():
+    cv = cross_val_score(model, X_latih, y_latih, cv=5, scoring="f1_macro")
+    model.fit(X_latih, y_latih)
+    pred = model.predict(X_uji)
+    hasil.append({
+        "Model": nama,
+        "CV F1 (latih)": round(cv.mean(), 3),
+        "Akurasi (uji)": round(accuracy_score(y_uji, pred), 3),
+        "F1 macro (uji)": round(f1_score(y_uji, pred, average="macro"), 3),
+    })
+
+tabel = pd.DataFrame(hasil).sort_values("F1 macro (uji)", ascending=False)
+print("\nPerbandingan model:")
+print(tabel.to_string(index=False))
+tabel.to_csv("models/perbandingan_model.csv", index=False)
+
+nama_terbaik = tabel.iloc[0]["Model"]
+model_terbaik = kandidat[nama_terbaik]
+print("\nModel terbaik:", nama_terbaik)
+
+# %% [6] EVALUASI MODEL TERBAIK
+pred = model_terbaik.predict(X_uji)
+print("\nLaporan klasifikasi:")
+print(classification_report(y_uji, pred))
+
+fig, ax = plt.subplots(figsize=(8, 7))
+ConfusionMatrixDisplay.from_predictions(
+    y_uji, pred, ax=ax, cmap="Blues", xticks_rotation=45
+)
+ax.set_title(f"Confusion Matrix - {nama_terbaik}")
+plt.tight_layout()
+plt.savefig("models/confusion_matrix.png", dpi=150)
+plt.show()
+
+# %% [7] UJI DENGAN KALIMAT BARU (tidak ada di data latih -> lebih jujur)
+KALIMAT_BARU = [
+    ("gigi saya nyut nyutan dan pipi membengkak", "Gigi"),
+    ("telinga kiri sakit dan pendengaran menurun", "THT"),
+    ("kulit saya gatal merah merah di perut", "Kulit"),
+    ("pandangan mata kabur dan sering berair", "Mata"),
+    ("perut perih dan mual setiap habis makan pedas", "Penyakit Dalam"),
+    ("anak saya umur 3 tahun demam dan batuk", "Anak"),
+    ("kepala pusing berputar dan tangan kesemutan", "Saraf"),
+    ("gusi berdarah dan gigi geraham sakit", "Gigi"),
+    ("hidung buntu dan tenggorokan nyeri", "THT"),
+    ("bayi saya muntah dan tidak mau minum susu", "Anak"),
+]
+benar = 0
+print("\nUji kalimat baru:")
+for kalimat, harapan in KALIMAT_BARU:
+    tebakan = model_terbaik.predict([bersihkan_teks(kalimat)])[0]
+    tanda = "OK " if tebakan == harapan else "XX "
+    benar += tebakan == harapan
+    print(f"  {tanda}{kalimat!r}\n      harapan: {harapan} | tebakan: {tebakan}")
+print(f"Benar {benar}/{len(KALIMAT_BARU)}")
+
+# %% [8] SIMPAN MODEL & FUNGSI PREDIKSI
+joblib.dump(model_terbaik, "models/model_poli.joblib")
+print("\nModel disimpan di models/model_poli.joblib")
+
+
+def sarankan_poli(keluhan, model=None):
+    """Kembalikan saran poli beserta tingkat keyakinan."""
+    model = model or joblib.load("models/model_poli.joblib")
+    teks = bersihkan_teks(keluhan)
+    if hasattr(model, "predict_proba"):
+        prob = model.predict_proba([teks])[0]
+        i = int(np.argmax(prob))
+        return model.classes_[i], float(prob[i])
+    return model.predict([teks])[0], None
+
+
+GAWAT = ["nyeri dada", "sesak berat", "sesak hebat", "sulit bernapas", "pingsan",
+         "kejang", "tidak sadar", "muntah darah", "batuk darah", "kecelakaan",
+         "lumpuh mendadak", "bicara pelo", "wajah mencong", "perdarahan hebat"]
+
+
+def sarankan_top3(keluhan, model):
+    """Kembalikan 3 poli teratas beserta keyakinannya."""
+    teks = bersihkan_teks(keluhan)
+    if hasattr(model, "predict_proba"):
+        prob = model.predict_proba([teks])[0]
+    else:  # Linear SVM tidak punya probabilitas -> ubah skor jadi persen
+        skor = model.decision_function([teks])[0]
+        e = np.exp(skor - skor.max())
+        prob = e / e.sum()
+    urut = np.argsort(prob)[::-1][:3]
+    return [(model.classes_[i], float(prob[i])) for i in urut]
+
+
+# %% [9] PROGRAM INTERAKTIF: PASIEN MENGETIK KELUHAN SENDIRI
+def program_pasien(model):
+    print("=" * 60)
+    print("  SISTEM SARAN POLI (untuk belajar, BUKAN diagnosis dokter)")
+    print("  Poli: " + ", ".join(model.classes_))
+    print("  Ketik 'keluar' untuk berhenti.")
+    print("=" * 60)
+
+    while True:
+        keluhan = input("\nApa keluhan Anda? > ").strip()
+
+        if keluhan.lower() in {"keluar", "exit", "quit", "q"}:
+            print("Terima kasih. Semoga lekas sehat!")
+            break
+        if len(keluhan.split()) < 2:
+            print("Mohon tulis keluhan lebih lengkap (minimal 2 kata), "
+                  "contoh: 'gigi berlubang dan sakit saat makan'.")
+            continue
+
+        if any(g in keluhan.lower() for g in GAWAT):
+            print("\n!! PERINGATAN: keluhan ini bisa menandakan kondisi gawat. "
+                  "Segera ke IGD / hubungi layanan darurat. !!")
+
+        hasil = sarankan_top3(keluhan, model)
+        poli, yakin = hasil[0]
+        print(f"\n>> Saran: Poli {poli} (keyakinan {yakin:.0%})")
+        print("   Alternatif:", ", ".join(f"{p} ({y:.0%})" for p, y in hasil[1:]))
+        if yakin < 0.40:
+            print("   Catatan: keyakinan rendah. Tambahkan detail gejala "
+                  "atau tanyakan ke petugas pendaftaran.")
+
+
+program_pasien(model_terbaik)
