@@ -154,9 +154,9 @@ Catatan: model disimpan dengan **scikit-learn versi [ISI versi dari notebook]**.
 
 | Nama | Tugas |
 |---|---|
-| [ISI nama 1] | Data dan preprocessing |
-| [ISI nama 2] | Pelatihan dan evaluasi model |
-| [ISI nama 3] | Demo, dokumentasi, dan pengecekan akhir |
+| Ayumna | Data dan preprocessing |
+| Desty | Pelatihan dan evaluasi model |
+| Binar | Demo, dokumentasi, dan pengecekan akhir |
 
 ## Lisensi
 
